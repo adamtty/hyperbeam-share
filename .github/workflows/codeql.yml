@@ -61,6 +61,10 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
+          # jassub's prebuilt Emscripten worker is third-party build output, embedded as-is
+          config: |
+            paths-ignore:
+              - src-tauri/assets/jassub/**
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
