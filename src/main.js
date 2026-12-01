@@ -1,8 +1,11 @@
 // Uses the globals exposed by `withGlobalTauri` so this page needs no bundler.
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
+const { listen } = window.__TAURI__.event;
 
 let selectedPath = null;
+// Only true while a Prepare & Share is running, so a late progress event can't overwrite the result.
+let preparing = false;
 
 const pickBtn = document.getElementById("pick");
 const pathEl = document.getElementById("path");
@@ -44,6 +47,15 @@ pickBtn.addEventListener("click", async () => {
   }
 });
 
+// Whole percent from the Rust side, sent only when the video's duration is known.
+listen("remux-progress", ({ payload }) => {
+  if (!preparing) return;
+  logEl.textContent =
+    payload >= 100
+      ? "Remuxed. Extracting subtitles and starting the tunnel…"
+      : `Remuxing… ${payload}%`;
+});
+
 goBtn.addEventListener("click", async () => {
   goBtn.disabled = true;
   pickBtn.disabled = true;
@@ -52,13 +64,16 @@ goBtn.addEventListener("click", async () => {
 
   const subIndex = subsSelect.value === "" ? null : parseInt(subsSelect.value, 10);
 
+  preparing = true;
   try {
     const result = await invoke("prepare_and_share", { path: selectedPath, subIndex });
+    preparing = false;
     urlEl.textContent = result.url;
     resultEl.style.display = "block";
     logEl.textContent = result.warnings.length ? result.warnings.join("\n") : "";
     stopBtn.style.display = "inline-block";
   } catch (e) {
+    preparing = false;
     logEl.textContent = `Failed: ${e}`;
     goBtn.disabled = false;
     pickBtn.disabled = false;

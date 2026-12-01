@@ -57,9 +57,64 @@ pub fn tunnel_url(line: &str) -> Option<String> {
         .map(|c| c[0].to_string())
 }
 
+/// The container duration in seconds from `ffprobe -show_entries format=duration` (printed bare).
+/// "N/A", zero, negative or non-finite all mean unknown: there's nothing to show progress against.
+pub fn duration_secs(text: &str) -> Option<f64> {
+    let secs: f64 = text.lines().next()?.trim().parse().ok()?;
+    (secs.is_finite() && secs > 0.0).then_some(secs)
+}
+
+/// How far ffmpeg has written, in seconds, from one line of its `-progress` output. Only
+/// `out_time_us` is read: `out_time_ms` is also microseconds (a long-standing ffmpeg misnomer), and
+/// `out_time` is a clock string. Before the first frame ffmpeg prints "N/A" or a negative time.
+pub fn progress_secs(line: &str) -> Option<f64> {
+    let us: i64 = line.trim().strip_prefix("out_time_us=")?.parse().ok()?;
+    (us >= 0).then(|| us as f64 / 1_000_000.0)
+}
+
+/// Whole percent done, clamped to 0..=100 (the output can run past the probed duration).
+pub fn percent(done_secs: f64, total_secs: f64) -> u8 {
+    if total_secs.is_nan() || total_secs <= 0.0 || !done_secs.is_finite() {
+        return 0;
+    }
+    (done_secs / total_secs * 100.0).clamp(0.0, 100.0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(duration_secs("5423.104000\n"), Some(5423.104));
+        assert_eq!(duration_secs("  12.5  "), Some(12.5));
+        for unknown in ["N/A", "", "0.000000", "-3", "nan", "inf"] {
+            assert_eq!(duration_secs(unknown), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn progress_lines() {
+        assert_eq!(progress_secs("out_time_us=1500000"), Some(1.5));
+        assert_eq!(progress_secs("out_time_us=0\n"), Some(0.0));
+        // before the first frame, and the other two time keys
+        assert_eq!(progress_secs("out_time_us=N/A"), None);
+        assert_eq!(progress_secs("out_time_us=-9223372036854775807"), None);
+        assert_eq!(progress_secs("out_time_ms=1500000"), None);
+        assert_eq!(progress_secs("out_time=00:00:01.500000"), None);
+        assert_eq!(progress_secs("progress=continue"), None);
+    }
+
+    #[test]
+    fn percents() {
+        assert_eq!(percent(0.0, 100.0), 0);
+        assert_eq!(percent(42.9, 100.0), 42);
+        assert_eq!(percent(100.0, 100.0), 100);
+        assert_eq!(percent(130.0, 100.0), 100);
+        assert_eq!(percent(5.0, 0.0), 0);
+        assert_eq!(percent(f64::NAN, 100.0), 0);
+        assert_eq!(percent(5.0, f64::NAN), 0);
+    }
 
     #[test]
     fn subtitle_tracks_from_real_ffprobe_output() {
