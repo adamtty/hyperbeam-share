@@ -132,7 +132,8 @@ async fn run_ffmpeg_with_progress(
             CommandEvent::Stdout(line) => {
                 let Some(total) = total_secs else { continue };
                 if let Some(done) = parse::progress_secs(&String::from_utf8_lossy(&line)) {
-                    let percent = parse::percent(done, total);
+                    // 100 means ffmpeg exited cleanly, which only the Terminated arm below can know
+                    let percent = parse::percent(done, total).min(99);
                     if last_percent != Some(percent) {
                         last_percent = Some(percent);
                         let _ = app.emit(REMUX_PROGRESS_EVENT, percent);
