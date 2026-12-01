@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # renovate: datasource=github-releases depName=rust-lang/rust
-  RUST_VERSION: 1.100.0
+  RUST_VERSION: 1.100.1
   # renovate: datasource=pypi depName=zizmor
   ZIZMOR_VERSION: 1.33.1
   # renovate: datasource=pypi depName=shellcheck-py

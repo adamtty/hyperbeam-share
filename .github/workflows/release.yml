@@ -24,7 +24,7 @@ concurrency:
 
 env:
   # renovate: datasource=github-releases depName=rust-lang/rust
-  RUST_VERSION: 1.100.0
+  RUST_VERSION: 1.100.1
   # renovate: datasource=crate depName=tauri-cli
   TAURI_CLI_VERSION: 2.12.3
   # cloudflared is bundled as Cloudflare ships it, verified by its Apple code signature: a Developer ID certificate
