@@ -107,8 +107,8 @@ const REMUX_PROGRESS_EVENT: &str = "remux-progress";
 const FFMPEG_ERROR_LINES: usize = 4;
 
 /// Runs ffmpeg like `run_ffmpeg`, and while it works sends the window a `remux-progress` event each
-/// time the whole percent changes. Without a known duration it runs silently: there's nothing to
-/// measure against.
+/// time the whole percent changes, then 100 once ffmpeg exits cleanly. Without a known duration
+/// only that final 100 is sent: there's nothing to measure against until then.
 async fn run_ffmpeg_with_progress(
     app: &AppHandle,
     args: &[&str],
@@ -147,6 +147,9 @@ async fn run_ffmpeg_with_progress(
             }
             CommandEvent::Terminated(status) => {
                 if status.code == Some(0) {
+                    // the last out_time usually lands just short of the probed duration, and percent
+                    // rounds down, so without this the window would sit on 99%
+                    let _ = app.emit(REMUX_PROGRESS_EVENT, 100u8);
                     return Ok(());
                 }
                 let msg = Vec::from(tail).join("\n");
@@ -163,23 +166,25 @@ async fn run_ffmpeg_with_progress(
     Err("ffmpeg stopped without reporting how it exited".into())
 }
 
-/// The input's duration in seconds, or None when ffprobe can't tell (live captures, some AVIs).
-async fn probe_duration(app: &AppHandle, path: &str) -> Option<f64> {
-    let out = ffprobe(
+/// The first video stream's codec and the file's duration, from one ffprobe run. The duration is only
+/// for showing progress, so asking for it here adds no extra subprocess to wait on.
+async fn probe_video(app: &AppHandle, path: &str) -> Result<parse::VideoInfo, String> {
+    let json = ffprobe(
         app,
         &[
             "-v",
             "error",
+            "-select_streams",
+            "v:0",
             "-show_entries",
-            "format=duration",
+            "stream=codec_name:format=duration",
             "-of",
-            "default=nw=1:nk=1",
+            "json",
             path,
         ],
     )
-    .await
-    .ok()?;
-    parse::duration_secs(&out)
+    .await?;
+    parse::video_info(&json)
 }
 
 /// First stream's codec_name for a selector like "a:0", or None if absent.
@@ -243,9 +248,8 @@ async fn remux_video(
     out: &Path,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
-    let video = probe_codec(app, path, "v:0")
-        .await?
-        .ok_or("No video stream found in this file.")?;
+    let info = probe_video(app, path).await?;
+    let video = info.codec.ok_or("No video stream found in this file.")?;
     let audio = probe_codec(app, path, "a:0").await?;
 
     let out = out.to_string_lossy().to_string();
@@ -272,8 +276,7 @@ async fn remux_video(
         "+faststart",
         out.as_str(),
     ]);
-    let total = probe_duration(app, path).await;
-    run_ffmpeg_with_progress(app, &args, total).await
+    run_ffmpeg_with_progress(app, &args, info.duration_secs).await
 }
 
 /// Extracts the chosen subtitle track; returns the player's SUB_KIND.

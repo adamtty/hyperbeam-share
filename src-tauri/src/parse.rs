@@ -57,8 +57,33 @@ pub fn tunnel_url(line: &str) -> Option<String> {
         .map(|c| c[0].to_string())
 }
 
-/// The container duration in seconds from `ffprobe -show_entries format=duration` (printed bare).
-/// "N/A", zero, negative or non-finite all mean unknown: there's nothing to show progress against.
+#[derive(Debug, PartialEq)]
+pub struct VideoInfo {
+    /// The first video stream's codec, None when there's no video stream.
+    pub codec: Option<String>,
+    /// The container duration, None when unknown.
+    pub duration_secs: Option<f64>,
+}
+
+/// The video codec and duration from `ffprobe -select_streams v:0
+/// -show_entries stream=codec_name:format=duration -of json`.
+pub fn video_info(json: &str) -> Result<VideoInfo, String> {
+    let parsed: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(VideoInfo {
+        codec: parsed["streams"][0]["codec_name"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+        // ffprobe writes the duration as a string ("3.025000"); accept a bare number too
+        duration_secs: match &parsed["format"]["duration"] {
+            serde_json::Value::String(s) => duration_secs(s),
+            v => v.as_f64().and_then(|n| duration_secs(&n.to_string())),
+        },
+    })
+}
+
+/// A duration in seconds as ffprobe prints it. "N/A", zero, negative or non-finite all mean
+/// unknown: there's nothing to show progress against.
 pub fn duration_secs(text: &str) -> Option<f64> {
     let secs: f64 = text.lines().next()?.trim().parse().ok()?;
     (secs.is_finite() && secs > 0.0).then_some(secs)
@@ -91,6 +116,32 @@ mod tests {
         for unknown in ["N/A", "", "0.000000", "-3", "nan", "inf"] {
             assert_eq!(duration_secs(unknown), None, "{unknown:?}");
         }
+    }
+
+    #[test]
+    fn video_info_from_real_ffprobe_output() {
+        let json = r#"{"programs":[],"stream_groups":[],"streams":[{"codec_name":"mpeg4"}],
+            "format":{"duration":"3.025000"}}"#;
+        assert_eq!(
+            video_info(json).unwrap(),
+            VideoInfo {
+                codec: Some("mpeg4".into()),
+                duration_secs: Some(3.025)
+            }
+        );
+        // no video stream, unknown duration, a bare number, junk
+        let none = video_info(r#"{"streams":[],"format":{"duration":"N/A"}}"#).unwrap();
+        assert_eq!((none.codec, none.duration_secs), (None, None));
+        let bare = video_info(r#"{"streams":[{"codec_name":""}],"format":{"duration":12.5}}"#);
+        assert_eq!(
+            bare.unwrap(),
+            VideoInfo {
+                codec: None,
+                duration_secs: Some(12.5)
+            }
+        );
+        assert_eq!(video_info("{}").unwrap().duration_secs, None);
+        assert!(video_info("not json").is_err());
     }
 
     #[test]
