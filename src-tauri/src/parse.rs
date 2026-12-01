@@ -57,9 +57,115 @@ pub fn tunnel_url(line: &str) -> Option<String> {
         .map(|c| c[0].to_string())
 }
 
+#[derive(Debug, PartialEq)]
+pub struct VideoInfo {
+    /// The first video stream's codec, None when there's no video stream.
+    pub codec: Option<String>,
+    /// The container duration, None when unknown.
+    pub duration_secs: Option<f64>,
+}
+
+/// The video codec and duration from `ffprobe -select_streams v:0
+/// -show_entries stream=codec_name:format=duration -of json`.
+pub fn video_info(json: &str) -> Result<VideoInfo, String> {
+    let parsed: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(VideoInfo {
+        codec: parsed["streams"][0]["codec_name"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+        // ffprobe writes the duration as a string ("3.025000"); accept a bare number too
+        duration_secs: match &parsed["format"]["duration"] {
+            serde_json::Value::String(s) => duration_secs(s),
+            v => v.as_f64().and_then(|n| duration_secs(&n.to_string())),
+        },
+    })
+}
+
+/// A duration in seconds as ffprobe prints it. "N/A", zero, negative or non-finite all mean
+/// unknown: there's nothing to show progress against.
+pub fn duration_secs(text: &str) -> Option<f64> {
+    let secs: f64 = text.lines().next()?.trim().parse().ok()?;
+    (secs.is_finite() && secs > 0.0).then_some(secs)
+}
+
+/// How far ffmpeg has written, in seconds, from one line of its `-progress` output. Only
+/// `out_time_us` is read: `out_time_ms` is also microseconds (a long-standing ffmpeg misnomer), and
+/// `out_time` is a clock string. Before the first frame ffmpeg prints "N/A" or a negative time.
+pub fn progress_secs(line: &str) -> Option<f64> {
+    let us: i64 = line.trim().strip_prefix("out_time_us=")?.parse().ok()?;
+    (us >= 0).then(|| us as f64 / 1_000_000.0)
+}
+
+/// Whole percent done, clamped to 0..=100 (the output can run past the probed duration).
+pub fn percent(done_secs: f64, total_secs: f64) -> u8 {
+    if total_secs.is_nan() || total_secs <= 0.0 || !done_secs.is_finite() {
+        return 0;
+    }
+    (done_secs / total_secs * 100.0).clamp(0.0, 100.0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(duration_secs("5423.104000\n"), Some(5423.104));
+        assert_eq!(duration_secs("  12.5  "), Some(12.5));
+        for unknown in ["N/A", "", "0.000000", "-3", "nan", "inf"] {
+            assert_eq!(duration_secs(unknown), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn video_info_from_real_ffprobe_output() {
+        let json = r#"{"programs":[],"stream_groups":[],"streams":[{"codec_name":"mpeg4"}],
+            "format":{"duration":"3.025000"}}"#;
+        assert_eq!(
+            video_info(json).unwrap(),
+            VideoInfo {
+                codec: Some("mpeg4".into()),
+                duration_secs: Some(3.025)
+            }
+        );
+        // no video stream, unknown duration, a bare number, junk
+        let none = video_info(r#"{"streams":[],"format":{"duration":"N/A"}}"#).unwrap();
+        assert_eq!((none.codec, none.duration_secs), (None, None));
+        let bare = video_info(r#"{"streams":[{"codec_name":""}],"format":{"duration":12.5}}"#);
+        assert_eq!(
+            bare.unwrap(),
+            VideoInfo {
+                codec: None,
+                duration_secs: Some(12.5)
+            }
+        );
+        assert_eq!(video_info("{}").unwrap().duration_secs, None);
+        assert!(video_info("not json").is_err());
+    }
+
+    #[test]
+    fn progress_lines() {
+        assert_eq!(progress_secs("out_time_us=1500000"), Some(1.5));
+        assert_eq!(progress_secs("out_time_us=0\n"), Some(0.0));
+        // before the first frame, and the other two time keys
+        assert_eq!(progress_secs("out_time_us=N/A"), None);
+        assert_eq!(progress_secs("out_time_us=-9223372036854775807"), None);
+        assert_eq!(progress_secs("out_time_ms=1500000"), None);
+        assert_eq!(progress_secs("out_time=00:00:01.500000"), None);
+        assert_eq!(progress_secs("progress=continue"), None);
+    }
+
+    #[test]
+    fn percents() {
+        assert_eq!(percent(0.0, 100.0), 0);
+        assert_eq!(percent(42.9, 100.0), 42);
+        assert_eq!(percent(100.0, 100.0), 100);
+        assert_eq!(percent(130.0, 100.0), 100);
+        assert_eq!(percent(5.0, 0.0), 0);
+        assert_eq!(percent(f64::NAN, 100.0), 0);
+        assert_eq!(percent(5.0, f64::NAN), 0);
+    }
 
     #[test]
     fn subtitle_tracks_from_real_ffprobe_output() {

@@ -2,13 +2,14 @@
 // hand you a URL for Hyperbeam.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tower_http::services::ServeDir;
@@ -99,6 +100,94 @@ async fn run_ffmpeg(app: &AppHandle, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// The window event carrying remux progress as a whole percent (0–100).
+const REMUX_PROGRESS_EVENT: &str = "remux-progress";
+
+/// How many of ffmpeg's last stderr lines an error message keeps (the rest is banner).
+const FFMPEG_ERROR_LINES: usize = 4;
+
+/// Runs ffmpeg like `run_ffmpeg`, and while it works sends the window a `remux-progress` event each
+/// time the whole percent changes, then 100 once ffmpeg exits cleanly. Without a known duration
+/// only that final 100 is sent: there's nothing to measure against until then.
+async fn run_ffmpeg_with_progress(
+    app: &AppHandle,
+    args: &[&str],
+    total_secs: Option<f64>,
+) -> Result<(), String> {
+    // -progress writes key=value lines to stdout; -nostats drops the stderr status line it replaces
+    let mut full = vec!["-nostats", "-progress", "pipe:1"];
+    full.extend_from_slice(args);
+    let (mut rx, _child) = app
+        .shell()
+        .sidecar("ffmpeg")
+        .map_err(|e| e.to_string())?
+        .args(&full)
+        .spawn()
+        .map_err(|e| format!("couldn't run ffmpeg: {e}"))?;
+
+    let mut tail = VecDeque::with_capacity(FFMPEG_ERROR_LINES);
+    let mut last_percent = None;
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stdout(line) => {
+                let Some(total) = total_secs else { continue };
+                if let Some(done) = parse::progress_secs(&String::from_utf8_lossy(&line)) {
+                    // 100 means ffmpeg exited cleanly, which only the Terminated arm below can know
+                    let percent = parse::percent(done, total).min(99);
+                    if last_percent != Some(percent) {
+                        last_percent = Some(percent);
+                        let _ = app.emit(REMUX_PROGRESS_EVENT, percent);
+                    }
+                }
+            }
+            CommandEvent::Stderr(line) => {
+                if tail.len() == FFMPEG_ERROR_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(String::from_utf8_lossy(&line).trim_end().to_string());
+            }
+            CommandEvent::Terminated(status) => {
+                if status.code == Some(0) {
+                    // the last out_time usually lands just short of the probed duration, and percent
+                    // rounds down, so without this the window would sit on 99%
+                    let _ = app.emit(REMUX_PROGRESS_EVENT, 100u8);
+                    return Ok(());
+                }
+                let msg = Vec::from(tail).join("\n");
+                return Err(if msg.trim().is_empty() {
+                    format!("ffmpeg failed ({status:?})")
+                } else {
+                    msg
+                });
+            }
+            CommandEvent::Error(e) => return Err(format!("ffmpeg: {e}")),
+            _ => {}
+        }
+    }
+    Err("ffmpeg stopped without reporting how it exited".into())
+}
+
+/// The first video stream's codec and the file's duration, from one ffprobe run. The duration is only
+/// for showing progress, so asking for it here adds no extra subprocess to wait on.
+async fn probe_video(app: &AppHandle, path: &str) -> Result<parse::VideoInfo, String> {
+    let json = ffprobe(
+        app,
+        &[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name:format=duration",
+            "-of",
+            "json",
+            path,
+        ],
+    )
+    .await?;
+    parse::video_info(&json)
+}
+
 /// First stream's codec_name for a selector like "a:0", or None if absent.
 async fn probe_codec(
     app: &AppHandle,
@@ -160,9 +249,8 @@ async fn remux_video(
     out: &Path,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
-    let video = probe_codec(app, path, "v:0")
-        .await?
-        .ok_or("No video stream found in this file.")?;
+    let info = probe_video(app, path).await?;
+    let video = info.codec.ok_or("No video stream found in this file.")?;
     let audio = probe_codec(app, path, "a:0").await?;
 
     let out = out.to_string_lossy().to_string();
@@ -189,7 +277,7 @@ async fn remux_video(
         "+faststart",
         out.as_str(),
     ]);
-    run_ffmpeg(app, &args).await
+    run_ffmpeg_with_progress(app, &args, info.duration_secs).await
 }
 
 /// Extracts the chosen subtitle track; returns the player's SUB_KIND.
