@@ -24,9 +24,18 @@
     #result { margin-top: 16px; padding: 12px; background: #1c1c1c; border-radius: 6px; display: none; }
     #url { font-size: 13px; color: #4ade80; word-break: break-all; }
     label { display: block; margin-top: 14px; font-size: 13px; color: #ccc; }
+    #update {
+      display: none; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 16px; padding: 10px 12px; background: #1e293b; border-radius: 6px; font-size: 13px;
+    }
   </style>
 </head>
 <body>
+  <div id="update">
+    <span id="update-text"></span>
+    <button id="update-open">Download</button>
+  </div>
+
   <h2>Hyperbeam Share</h2>
 
   <button id="pick">Choose video file…</button>
