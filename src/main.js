@@ -3,9 +3,15 @@ const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
 const { listen } = window.__TAURI__.event;
 
-let selectedPath = null;
-// Only true while a Prepare & Share is running, so a late progress event can't overwrite the result.
-let preparing = false;
+// What the window knows. `render` is the only place that turns this into which buttons work and
+// what shows, so they can't drift apart from it.
+const state = {
+  path: null, // the chosen video
+  probing: false, // reading the chosen video's subtitle tracks
+  ready: false, // the chosen video was probed, so it can be shared
+  preparing: false, // a Prepare & Share is running
+  shareUrl: null, // the running share's URL, null when nothing is being shared
+};
 
 const pickBtn = document.getElementById("pick");
 const pathEl = document.getElementById("path");
@@ -17,6 +23,18 @@ const resultEl = document.getElementById("result");
 const urlEl = document.getElementById("url");
 const copyBtn = document.getElementById("copy");
 
+function render() {
+  const busy = state.probing || state.preparing;
+  const sharing = state.shareUrl !== null;
+  pathEl.textContent = state.path ?? "";
+  pickBtn.disabled = busy || sharing;
+  subsSelect.disabled = busy || sharing || !state.ready;
+  goBtn.disabled = busy || sharing || !state.ready;
+  stopBtn.style.display = sharing ? "inline-block" : "none";
+  resultEl.style.display = sharing ? "block" : "none";
+  urlEl.textContent = state.shareUrl ?? "";
+}
+
 pickBtn.addEventListener("click", async () => {
   const file = await open({
     multiple: false,
@@ -24,32 +42,34 @@ pickBtn.addEventListener("click", async () => {
   });
   if (!file) return;
 
-  selectedPath = file;
-  pathEl.textContent = file;
+  Object.assign(state, { path: file, probing: true, ready: false });
+  subsSelect.innerHTML = '<option value="">None</option>';
   logEl.textContent = "Probing subtitle tracks…";
+  render();
 
   try {
     const tracks = await invoke("probe_subtitles", { path: file });
-    subsSelect.innerHTML = '<option value="">None</option>';
     for (const t of tracks) {
       const opt = document.createElement("option");
       opt.value = t.index;
       opt.textContent = `#${t.index} — ${t.codec}${t.language ? " [" + t.language + "]" : ""}${t.title ? " — " + t.title : ""}`;
       subsSelect.appendChild(opt);
     }
-    subsSelect.disabled = false;
-    goBtn.disabled = false;
+    state.ready = true;
     logEl.textContent = tracks.length
       ? `Found ${tracks.length} subtitle track(s).`
       : "No subtitle tracks found in this file.";
   } catch (e) {
     logEl.textContent = `Probe failed: ${e}`;
+  } finally {
+    state.probing = false;
+    render();
   }
 });
 
 // Whole percent from the Rust side, sent only when the video's duration is known.
 listen("remux-progress", ({ payload }) => {
-  if (!preparing) return;
+  if (!state.preparing) return;
   logEl.textContent =
     payload >= 100
       ? "Remuxed. Extracting subtitles and starting the tunnel…"
@@ -57,37 +77,43 @@ listen("remux-progress", ({ payload }) => {
 });
 
 goBtn.addEventListener("click", async () => {
-  goBtn.disabled = true;
-  pickBtn.disabled = true;
-  logEl.textContent = "Remuxing and starting the tunnel — this can take a little while for large files…";
-  resultEl.style.display = "none";
-
   const subIndex = subsSelect.value === "" ? null : parseInt(subsSelect.value, 10);
+  state.preparing = true;
+  logEl.textContent = "Remuxing and starting the tunnel — this can take a little while for large files…";
+  render();
 
-  preparing = true;
   try {
-    const result = await invoke("prepare_and_share", { path: selectedPath, subIndex });
-    preparing = false;
-    urlEl.textContent = result.url;
-    resultEl.style.display = "block";
+    const result = await invoke("prepare_and_share", { path: state.path, subIndex });
+    state.shareUrl = result.url;
     logEl.textContent = result.warnings.length ? result.warnings.join("\n") : "";
-    stopBtn.style.display = "inline-block";
   } catch (e) {
-    preparing = false;
+    // prepare_and_share ends any earlier share before it starts, so nothing is running now
+    state.shareUrl = null;
     logEl.textContent = `Failed: ${e}`;
-    goBtn.disabled = false;
-    pickBtn.disabled = false;
+  } finally {
+    state.preparing = false;
+    render();
   }
 });
 
 stopBtn.addEventListener("click", async () => {
-  await invoke("stop_sharing");
-  resultEl.style.display = "none";
-  stopBtn.style.display = "none";
-  goBtn.disabled = false;
-  pickBtn.disabled = false;
-  logEl.textContent = "Stopped — tunnel closed and temp files removed.";
+  const stopped = await invoke("stop_sharing");
+  state.shareUrl = null;
+  logEl.textContent = stopped
+    ? "Stopped — tunnel closed and temp files removed."
+    : "Nothing was being shared.";
+  render();
 });
+
+// On load, take the share state from the Rust side rather than assuming there's none: if the
+// window reloads mid-share, Stop and the URL come back.
+render();
+invoke("current_share")
+  .then((url) => {
+    state.shareUrl = url;
+    render();
+  })
+  .catch((e) => console.warn("Couldn't read the share state:", e));
 
 // Once per launch: if GitHub has a newer release, say so. A failed check (offline, rate-limited)
 // stays quiet; it isn't worth interrupting a share for.

@@ -48,6 +48,8 @@ const TUNNEL_TIMEOUT: Duration = Duration::from_secs(45);
 struct ShareState(Mutex<Option<ActiveShare>>);
 
 struct ActiveShare {
+    /// The public URL handed to the window, so it can be shown again if the window reloads.
+    url: String,
     dir: PathBuf,
     server: JoinHandle<()>,
     tunnel: CommandChild,
@@ -415,15 +417,14 @@ async fn prepare_and_share(
         }
     };
 
+    let url = format!("{url}/");
     *state.0.lock().unwrap() = Some(ActiveShare {
+        url: url.clone(),
         dir,
         server,
         tunnel,
     });
-    Ok(ShareResult {
-        url: format!("{url}/"),
-        warnings,
-    })
+    Ok(ShareResult { url, warnings })
 }
 
 /// Fills `dir` with video.mp4, optional subs, index.html and any player assets.
@@ -527,10 +528,25 @@ async fn open_latest_release() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn stop_sharing(state: State<'_, ShareState>) {
-    if let Some(share) = state.0.lock().unwrap().take() {
-        share.shutdown();
+/// Ends the running share, if there is one; returns whether there was.
+fn stop_sharing(state: State<'_, ShareState>) -> bool {
+    // the lock is held through shutdown, so an overlapping stop waits for this one to finish
+    // rather than reporting nothing running while the tunnel is still closing
+    let mut active = state.0.lock().unwrap();
+    match active.take() {
+        Some(share) => {
+            share.shutdown();
+            true
+        }
+        None => false,
     }
+}
+
+/// The running share's URL, if a share is running. The window asks on load, so its buttons
+/// follow what's really happening rather than what it last assumed.
+#[tauri::command]
+fn current_share(state: State<'_, ShareState>) -> Option<String> {
+    state.0.lock().unwrap().as_ref().map(|s| s.url.clone())
 }
 
 fn main() {
@@ -542,6 +558,7 @@ fn main() {
             probe_subtitles,
             prepare_and_share,
             stop_sharing,
+            current_share,
             check_for_update,
             open_latest_release
         ])
