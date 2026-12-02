@@ -105,6 +105,27 @@ pub fn percent(done_secs: f64, total_secs: f64) -> u8 {
     (done_secs / total_secs * 100.0).clamp(0.0, 100.0) as u8
 }
 
+/// A plain `MAJOR.MINOR.PATCH` version, optionally with a leading `v` as release tags have. Anything
+/// else (pre-release suffixes, signs, missing or extra parts) is None, so it never counts as newer.
+pub fn version(text: &str) -> Option<(u64, u64, u64)> {
+    let text = text.strip_prefix('v').unwrap_or(text);
+    let mut parts = text.split('.').map(|p| {
+        // u64's parser takes a leading '+', which isn't a version
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse().ok())
+            .flatten()
+    });
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+/// The version of the release in GitHub's `releases/latest` JSON (its `tag_name`). That endpoint
+/// already leaves out drafts and pre-releases.
+pub fn release_version(json: &str) -> Option<(u64, u64, u64)> {
+    let parsed: serde_json::Value = serde_json::from_str(json).ok()?;
+    version(parsed["tag_name"].as_str()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +163,42 @@ mod tests {
         );
         assert_eq!(video_info("{}").unwrap().duration_secs, None);
         assert!(video_info("not json").is_err());
+    }
+
+    #[test]
+    fn versions() {
+        assert_eq!(version("0.1.2"), Some((0, 1, 2)));
+        assert_eq!(version("v10.20.30"), Some((10, 20, 30)));
+        for bad in [
+            "",
+            "v",
+            "1.2",
+            "1.2.3.4",
+            "1.2.3-rc1",
+            "v1.2.x",
+            "+1.2.3",
+            "1.+2.3",
+            "1..3",
+            "vv1.2.3",
+            " 1.2.3",
+            "99999999999999999999.0.0",
+        ] {
+            assert_eq!(version(bad), None, "{bad:?}");
+        }
+        // compared as numbers, not text
+        assert!(version("v0.10.0") > version("0.9.9"));
+    }
+
+    #[test]
+    fn release_versions_from_github_json() {
+        let json = r#"{"tag_name":"v0.1.3","name":"Hyperbeam Share v0.1.3","draft":false}"#;
+        assert_eq!(release_version(json), Some((0, 1, 3)));
+        assert_eq!(release_version(r#"{"tag_name":"nightly"}"#), None);
+        assert_eq!(
+            release_version(r#"{"message":"API rate limit exceeded"}"#),
+            None
+        );
+        assert_eq!(release_version("<html>"), None);
     }
 
     #[test]

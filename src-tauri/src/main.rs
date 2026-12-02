@@ -454,6 +454,78 @@ async fn prepare_dir(
     Ok(warnings)
 }
 
+/// Where the update check asks for the newest release, and the page the Download button opens. Both
+/// are fixed: nothing from the API's response is ever opened or run.
+const LATEST_RELEASE_API: &str =
+    "https://api.github.com/repos/adamtty/hyperbeam-share/releases/latest";
+const LATEST_RELEASE_PAGE: &str = "https://github.com/adamtty/hyperbeam-share/releases/latest";
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    latest: String,
+}
+
+/// Asks GitHub for the latest release and returns it if it's newer than this build. It uses macOS's
+/// own curl (this is a macOS-only app) so the app needs no TLS stack of its own just for this.
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let out = tauri::async_runtime::spawn_blocking(|| {
+        std::process::Command::new("/usr/bin/curl")
+            .args([
+                // must come first: ignore ~/.curlrc, which could add headers to the output
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--proto",
+                "=https",
+                "--max-time",
+                "10",
+                "--max-filesize",
+                "1000000",
+                "--header",
+                "Accept: application/vnd.github+json",
+                LATEST_RELEASE_API,
+            ])
+            .output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("couldn't run curl: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+
+    let current = app.package_info().version.to_string();
+    let (Some(latest), Some(running)) = (
+        parse::release_version(&String::from_utf8_lossy(&out.stdout)),
+        parse::version(&current),
+    ) else {
+        return Ok(None);
+    };
+    Ok((latest > running).then(|| UpdateInfo {
+        current,
+        latest: format!("{}.{}.{}", latest.0, latest.1, latest.2),
+    }))
+}
+
+#[tauri::command]
+async fn open_latest_release() -> Result<(), String> {
+    let status = tauri::async_runtime::spawn_blocking(|| {
+        std::process::Command::new("/usr/bin/open")
+            .arg(LATEST_RELEASE_PAGE)
+            .status()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("couldn't open the releases page: {e}"))?;
+    if !status.success() {
+        return Err(format!("couldn't open the releases page ({status})"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn stop_sharing(state: State<'_, ShareState>) {
     if let Some(share) = state.0.lock().unwrap().take() {
@@ -469,7 +541,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             probe_subtitles,
             prepare_and_share,
-            stop_sharing
+            stop_sharing,
+            check_for_update,
+            open_latest_release
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

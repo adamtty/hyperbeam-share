@@ -89,6 +89,24 @@ stopBtn.addEventListener("click", async () => {
   logEl.textContent = "Stopped — tunnel closed and temp files removed.";
 });
 
+// Once per launch: if GitHub has a newer release, say so. A failed check (offline, rate-limited)
+// stays quiet; it isn't worth interrupting a share for.
+const updateEl = document.getElementById("update");
+invoke("check_for_update")
+  .then((update) => {
+    if (!update) return;
+    document.getElementById("update-text").textContent =
+      `Version ${update.latest} is available (you have ${update.current}).`;
+    updateEl.style.display = "flex";
+  })
+  .catch((e) => console.warn("Update check failed:", e));
+
+document.getElementById("update-open").addEventListener("click", () => {
+  invoke("open_latest_release").catch((e) => {
+    logEl.textContent = `Couldn't open the releases page: ${e}`;
+  });
+});
+
 copyBtn.addEventListener("click", () => {
   navigator.clipboard.writeText(urlEl.textContent);
   copyBtn.textContent = "Copied!";

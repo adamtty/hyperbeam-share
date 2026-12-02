@@ -28,6 +28,15 @@ To check a download: `shasum -a 256 -c SHA256SUMS` in the folder with the releas
 `gh attestation verify Hyperbeam-Share-…-macos-arm64.zip --repo adamtty/hyperbeam-share`, which proves
 it was built by this repository's release workflow from the tagged commit.
 
+## Updates
+
+When it opens, the app asks GitHub's API (`api.github.com`) for this repository's latest release, and if
+it's newer than the one you're running, shows a banner with a **Download** button that opens the
+[releases page](https://github.com/adamtty/hyperbeam-share/releases/latest). It never downloads or
+installs anything itself, so you still check and install a new version as above. The request is an
+ordinary unauthenticated one: GitHub sees your IP address, nothing else is sent. If you're offline the
+check fails quietly.
+
 ## Who can see what you share
 
 While a share is running, **anyone who has the `trycloudflare.com` URL can watch and download the
