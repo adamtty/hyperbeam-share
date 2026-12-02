@@ -473,6 +473,8 @@ async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> 
     let out = tauri::async_runtime::spawn_blocking(|| {
         std::process::Command::new("/usr/bin/curl")
             .args([
+                // must come first: ignore ~/.curlrc, which could add headers to the output
+                "--disable",
                 "--silent",
                 "--show-error",
                 "--fail",
