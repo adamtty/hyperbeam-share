@@ -530,12 +530,16 @@ async fn open_latest_release() -> Result<(), String> {
 #[tauri::command]
 /// Ends the running share, if there is one; returns whether there was.
 fn stop_sharing(state: State<'_, ShareState>) -> bool {
-    let share = state.0.lock().unwrap().take();
-    let stopped = share.is_some();
-    if let Some(share) = share {
-        share.shutdown();
+    // the lock is held through shutdown, so an overlapping stop waits for this one to finish
+    // rather than reporting nothing running while the tunnel is still closing
+    let mut active = state.0.lock().unwrap();
+    match active.take() {
+        Some(share) => {
+            share.shutdown();
+            true
+        }
+        None => false,
     }
-    stopped
 }
 
 /// The running share's URL, if a share is running. The window asks on load, so its buttons
