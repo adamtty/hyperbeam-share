@@ -78,6 +78,7 @@ replaces the Tauri app, both live side by side and releases still come from `src
 cargo test --workspace                     # the core's tests, with stand-in ffmpeg/cloudflared scripts
 cargo run -p hyperbeam-share [-- video]    # the GPUI app; a debug build finds the tools in src-tauri/binaries
 cargo run -p hyperbeam-core --example share -- video [subtitle index]   # share from the terminal, no window
+HB_PRETEND_VERSION=0.0.1 cargo run -p hyperbeam-share   # see the update banner (debug builds only)
 ```
 
 `scripts/bundle-app.sh` builds it as `target/release/bundle/macos/Hyperbeam Share.app`, laid out

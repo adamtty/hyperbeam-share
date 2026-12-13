@@ -21,6 +21,17 @@ actions!(
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The version the update check compares against. A debug build can pretend to be another one with
+/// HB_PRETEND_VERSION (e.g. 0.0.1), to see the update banner without a newer release; a release build
+/// always uses its own.
+fn running_version() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(version) = std::env::var("HB_PRETEND_VERSION") {
+        return version;
+    }
+    VERSION.to_string()
+}
+
 /// How long "Copied!" shows on the Copy URL button.
 const COPIED_FOR: Duration = Duration::from_millis(1200);
 
@@ -150,7 +161,7 @@ impl ShareWindow {
         // rate-limited) stays quiet; it isn't worth interrupting a share for.
         let check = backend
             .runtime
-            .spawn_blocking(|| core::check_for_update(VERSION));
+            .spawn_blocking(|| core::check_for_update(&running_version()));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(update))) = check.await {
                 this.update(cx, |this, cx| {
