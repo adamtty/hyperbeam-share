@@ -52,8 +52,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 sed "s/__VERSION__/$version/g" app/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 cp app/macos/icon.icns "$app/Contents/Resources/icon.icns"
-# the licenses of everything in the app travel with it
-cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+# the licenses of everything in the app travel with it: the app's own, and the notices with the files they link to, at
+# the same paths as in the repo so the links work in both
+mkdir -p "$app/Contents/Resources/core/assets/jassub"
+cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+cp core/assets/jassub/LICENSE core/assets/jassub/default.woff2.OFL.txt "$app/Contents/Resources/core/assets/jassub/"
 python3 -I scripts/third-party-licenses.py "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 cp "target/$triple/release/hyperbeam-share" "$app/Contents/MacOS/hyperbeam-share"
 for tool in ffmpeg ffprobe cloudflared; do
