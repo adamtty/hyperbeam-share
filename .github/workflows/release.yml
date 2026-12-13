@@ -14,6 +14,7 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/build-ffmpeg.sh"
       - "scripts/build-app.sh"
+      - "scripts/third-party-licenses.py"
       - "scripts/sign-release.sh"
       - "app/macos/**"
 
@@ -151,7 +152,7 @@ jobs:
           zip="dist/Hyperbeam-Share-${GITHUB_REF_NAME//\//-}-macos-arm64.zip"
           ditto -c -k --keepParent "target/release/bundle/macos/Hyperbeam Share.app" "$zip"
           cp "$RUNNER_TEMP"/ffmpeg/source/* dist/
-          cp THIRD_PARTY_NOTICES.md dist/
+          cp THIRD_PARTY_NOTICES.md "target/release/bundle/macos/Hyperbeam Share.app/Contents/Resources/THIRD_PARTY_LICENSES.txt" dist/
           # what a rebuild needs to match
           {
             echo "commit: $GITHUB_SHA"
@@ -232,4 +233,4 @@ jobs:
           Bundles ffmpeg/ffprobe built from FFmpeg's signed source (LGPL-2.1-or-later; the exact source tarball is attached) and Cloudflare's own \`cloudflared\` $CLOUDFLARED_VERSION. See \`THIRD_PARTY_NOTICES.md\`.
           EOF
           gh release create "$GITHUB_REF_NAME" --repo "$REPO" --verify-tag --title "Hyperbeam Share ${GITHUB_REF_NAME}" \
-            --notes-file notes.md --generate-notes -- *.zip *.zip.intoto.jsonl SHA256SUMS BUILDINFO ffmpeg-*.tar.xz ffmpeg-*.tar.xz.asc THIRD_PARTY_NOTICES.md
+            --notes-file notes.md --generate-notes -- *.zip *.zip.intoto.jsonl SHA256SUMS BUILDINFO ffmpeg-*.tar.xz ffmpeg-*.tar.xz.asc THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt

@@ -205,6 +205,59 @@ async fn remux_failure_keeps_ffmpegs_last_lines() {
 }
 
 #[tokio::test]
+async fn output_that_isnt_utf8_is_read_to_the_end() {
+    // ffmpeg echoes a file's metadata byte for byte, so a title can carry a stray 0xff
+    let fake = FakeTools::new(
+        "not-utf8",
+        "printf 'a\\nb\\n\\377title\\nc\\nd\\n' >&2\nexit 1",
+        "exit 0",
+    );
+    let (_, progress) = recorder();
+    let err = run_ffmpeg_with_progress(&fake.tools, &[], None, &progress)
+        .await
+        .unwrap_err();
+    assert_eq!(err, "b\n\u{fffd}title\nc\nd");
+}
+
+#[tokio::test]
+async fn an_abandoned_start_leaves_no_temp_folder() {
+    // a remux that never finishes, and says where it's writing
+    let fake = FakeTools::new(
+        "abandoned",
+        "for last; do :; done\necho \"${last%/*}\" > \"$(dirname \"$0\")/share-dir\"\nexec sleep 30",
+        "exit 0",
+    );
+    std::fs::write(
+        &fake.tools.ffprobe,
+        "#!/bin/sh\necho '{\"streams\":[{\"codec_name\":\"h264\"}],\"format\":{\"duration\":\"10\"}}'\n",
+    )
+    .unwrap();
+    let marker = fake.dir.join("share-dir");
+    let sharer = Sharer::default();
+    let (_, progress) = recorder();
+    // boxed, so that dropping it below really drops the future (a stack pin would outlive the drop)
+    let mut start =
+        Box::pin(sharer.start(&fake.tools, Path::new("/videos/film.mkv"), None, progress));
+    // let it get as far as the remux, then drop it there, as quitting mid-remux does
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the remux never started"
+        );
+        let _ = tokio::time::timeout(Duration::from_millis(50), &mut start).await;
+    }
+    let dir = PathBuf::from(std::fs::read_to_string(&marker).unwrap().trim());
+    assert!(
+        dir.starts_with(std::env::temp_dir()) && dir.exists(),
+        "{dir:?}"
+    );
+    drop(start);
+    assert!(!dir.exists(), "{dir:?} was left behind");
+    assert_eq!(sharer.url(), None);
+}
+
+#[tokio::test]
 async fn tunnel_url_is_read_from_cloudflareds_output() {
     let fake = FakeTools::new(
         "tunnel",

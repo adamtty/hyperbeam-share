@@ -104,7 +104,8 @@ scripts/build-app.sh   # → target/release/bundle/macos/Hyperbeam Share.app
 
 It builds the app with `cargo build --release --locked` with the build machine's paths remapped (see
 [Reproducible builds](#reproducible-builds)), lays out the bundle (the app and the three tools in
-`Contents/MacOS`, the icon, `Info.plist`) and signs every executable with the hardened runtime: ad hoc,
+`Contents/MacOS`, the icon, `Info.plist`, and the third-party notices and license texts that
+`scripts/third-party-licenses.py` gathers) and signs every executable with the hardened runtime: ad hoc,
 or with the Developer ID named in `APPLE_SIGNING_IDENTITY`.
 
 GPUI compiles its Metal shaders when the app starts (its `runtime_shaders` feature), so building needs

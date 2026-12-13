@@ -9,7 +9,7 @@ use gpui::{
     ActivityGuard, App, Bounds, ClipboardItem, Context, Div, FocusHandle, Global, KeyBinding, Menu,
     MenuItem, PathPromptOptions, Role, SharedString, Stateful, SystemMenuType, Task,
     TitlebarOptions, Toggled, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
-    rgb, size,
+    rgb, size, text,
 };
 use gpui_platform::application;
 use hyperbeam_core::{self as core, Sharer, SubtitleTrack, Tools, UpdateInfo};
@@ -405,9 +405,12 @@ impl ShareWindow {
                 .rounded_md()
                 .bg(rgb(colors::BANNER))
                 .text_sm()
-                .child(format!(
-                    "Version {} is available (you have {}).",
-                    update.latest, update.current
+                .child(text!(
+                    id = "update-text",
+                    format!(
+                        "Version {} is available (you have {}).",
+                        update.latest, update.current
+                    )
                 ))
                 .child(
                     button("update-open", "Download", Kind::Primary, true)
@@ -506,13 +509,13 @@ impl ShareWindow {
                 .p_3()
                 .rounded_md()
                 .bg(rgb(colors::PANEL))
-                .child("Paste this into Hyperbeam:")
+                .child(text!(id = "url-intro", "Paste this into Hyperbeam:"))
                 .child(
                     div()
                         .id("url")
                         .text_sm()
                         .text_color(rgb(colors::URL))
-                        .child(url),
+                        .child(text!(id = "url-text", url)),
                 )
                 .child(
                     div().flex().child(
@@ -554,7 +557,7 @@ impl Render for ShareWindow {
                     .aria_level(1)
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Hyperbeam Share"),
+                    .child(text!(id = "heading-text", "Hyperbeam Share")),
             )
             .child(
                 div()
@@ -581,7 +584,7 @@ impl Render for ShareWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
-                            .child(path.to_string_lossy().to_string())
+                            .child(text!(id = "path-text", path.to_string_lossy().to_string()))
                     })),
             )
             .child(
@@ -593,7 +596,7 @@ impl Render for ShareWindow {
                         div()
                             .text_sm()
                             .text_color(rgb(colors::LABEL))
-                            .child("Subtitle track"),
+                            .child(text!(id = "subs-label", "Subtitle track")),
                     )
                     .child(self.render_tracks(cx)),
             )
@@ -621,7 +624,7 @@ impl Render for ShareWindow {
                         .role(Role::Status)
                         .text_xs()
                         .text_color(rgb(colors::STATUS))
-                        .child(self.status.clone()),
+                        .child(text!(id = "status-text", self.status.clone())),
                 )
             })
             .children(self.render_result(cx))

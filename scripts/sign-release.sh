@@ -10,22 +10,37 @@
 #   APPLE_API_ISSUER, APPLE_API_KEY (the key ID) and APPLE_API_KEY_PATH (the .p8 file): an App Store Connect API key
 #
 # The certificate goes into a throwaway keychain that's deleted afterwards, and the user's keychain search list is put
-# back as it was.
+# back as it was. No password ever goes on a command line (see `secret` below).
 set -euo pipefail
 : "${APPLE_CERTIFICATE:?}" "${APPLE_CERTIFICATE_PASSWORD:?}" "${APPLE_SIGNING_IDENTITY:?}"
 : "${APPLE_API_ISSUER:?}" "${APPLE_API_KEY:?}" "${APPLE_API_KEY_PATH:?}"
+case $APPLE_CERTIFICATE_PASSWORD in *$'\n'*) echo "APPLE_CERTIFICATE_PASSWORD can't contain a newline" >&2; exit 1 ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 app="$root/target/release/bundle/macos/Hyperbeam Share.app"
 work=$(mktemp -d)
 keychain="$work/signing.keychain-db"
 keychain_password=$(openssl rand -hex 24)
 
-# the search list as it is now, one keychain per line, to put back afterwards
+# `security` only takes passwords as arguments, which other processes can read. Its interactive mode reads the whole
+# command from stdin instead, and printf is a shell builtin, so a password sent this way is never in any process's
+# arguments. Each argument is double-quoted, with \ and " escaped, which is how that mode splits words.
+quote() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
+secret() {
+  local line=$1 arg
+  shift
+  for arg; do line+=" $(quote "$arg")"; done
+  printf '%s\n' "$line" | security -i
+}
+
+# The search list as it is now, one keychain per line, to put back afterwards. Read it in a plain assignment, so that if
+# `security` fails the script stops here, before changing anything.
+listed=$(security list-keychains -d user)
 saved_list=()
 while IFS= read -r k; do
   k=${k#*\"}; k=${k%\"*}
   [ -n "$k" ] && saved_list+=("$k")
-done < <(security list-keychains -d user)
+done <<< "$listed"
+[ "${#saved_list[@]}" -gt 0 ] || { echo "couldn't read the keychain search list" >&2; exit 1; }
 cleanup() {
   security list-keychains -d user -s "${saved_list[@]}" || true
   security delete-keychain "$keychain" 2>/dev/null || true
@@ -34,14 +49,14 @@ cleanup() {
 trap cleanup EXIT
 
 umask 077
-security create-keychain -p "$keychain_password" "$keychain"
+secret create-keychain -p "$keychain_password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain" # locks itself after an hour, in case cleanup never runs
-security unlock-keychain -p "$keychain_password" "$keychain"
+secret unlock-keychain -p "$keychain_password" "$keychain"
 printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$work/certificate.p12"
-security import "$work/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+secret import "$work/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
 rm -f "$work/certificate.p12"
 # let codesign use the key without a prompt
-security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+secret set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain" "${saved_list[@]}"
 security find-identity -v -p codesigning "$keychain" | grep -qF "\"$APPLE_SIGNING_IDENTITY\"" ||
   { echo "the certificate doesn't hold the identity \"$APPLE_SIGNING_IDENTITY\"" >&2; exit 1; }

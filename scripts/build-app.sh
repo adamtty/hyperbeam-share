@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the app bundle (target/release/bundle/macos/Hyperbeam Share.app): the app, the three tools beside it in
-# Contents/MacOS (where it looks for them), the icon and Info.plist from app/macos, every executable signed with the
-# hardened runtime. The release workflow runs this, and so should anyone rebuilding a release, so both use exactly the
+# Contents/MacOS (where it looks for them), the icon and Info.plist from app/macos, the third-party notices and license
+# texts in Contents/Resources, every executable signed with the hardened runtime. The release workflow runs this, and so should anyone rebuilding a release, so both use exactly the
 # same steps.
 #
 # Paths are remapped so the binary doesn't record where it was built: the checkout becomes /build and the cargo home
@@ -16,6 +16,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 identity=${APPLE_SIGNING_IDENTITY:--}
 bin_dir=${BIN_DIR:-$root/binaries}
+# relative to where the script was run from, as the caller means it, not to the checkout it moves into below
+case $bin_dir in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
 triple=aarch64-apple-darwin
 
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
@@ -50,6 +52,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 sed "s/__VERSION__/$version/g" app/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 cp app/macos/icon.icns "$app/Contents/Resources/icon.icns"
+# the licenses of everything in the app travel with it
+cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+python3 -I scripts/third-party-licenses.py "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 cp "target/$triple/release/hyperbeam-share" "$app/Contents/MacOS/hyperbeam-share"
 for tool in ffmpeg ffprobe cloudflared; do
   cp "$bin_dir/$tool-$triple" "$app/Contents/MacOS/$tool"

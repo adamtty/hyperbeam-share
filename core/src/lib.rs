@@ -148,11 +148,40 @@ fn forward_lines(
     tx: mpsc::UnboundedSender<String>,
 ) {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut lines = LossyLines::new(reader);
+        while let Some(line) = lines.next().await {
             let _ = tx.send(line);
         }
     });
+}
+
+/// Reads a tool's output a line at a time, to the end. Bytes that aren't UTF-8 (ffmpeg echoes a
+/// file's metadata as it is) become U+FFFD rather than ending the read, which would stop draining
+/// the pipe and lose the lines after it.
+struct LossyLines<R> {
+    reader: BufReader<R>,
+    buf: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> LossyLines<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader: BufReader::new(reader),
+            buf: Vec::new(),
+        }
+    }
+
+    /// The next line without its line ending, or `None` at the end of the stream (or on a read error).
+    async fn next(&mut self) -> Option<String> {
+        self.buf.clear();
+        match self.reader.read_until(b'\n', &mut self.buf).await {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&self.buf);
+                Some(line.trim_end_matches(['\r', '\n']).to_string())
+            }
+        }
+    }
 }
 
 /// Runs ffmpeg like `run_ffmpeg`, and while it works calls `progress` each time the whole percent
@@ -176,8 +205,8 @@ async fn run_ffmpeg_with_progress(
     let stderr = child.stderr.take().expect("stderr is piped");
     let tail = tokio::spawn(async move {
         let mut tail = VecDeque::with_capacity(FFMPEG_ERROR_LINES);
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut lines = LossyLines::new(stderr);
+        while let Some(line) = lines.next().await {
             if tail.len() == FFMPEG_ERROR_LINES {
                 tail.pop_front();
             }
@@ -186,9 +215,9 @@ async fn run_ffmpeg_with_progress(
         Vec::from(tail).join("\n")
     });
 
-    let mut lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();
+    let mut lines = LossyLines::new(child.stdout.take().expect("stdout is piped"));
     let mut last_percent = None;
-    while let Ok(Some(line)) = lines.next_line().await {
+    while let Some(line) = lines.next().await {
         let Some(total) = total_secs else { continue };
         if let Some(done) = parse::progress_secs(&line) {
             // 100 means ffmpeg exited cleanly, which only the wait below can know
@@ -457,19 +486,38 @@ async fn prepare_dir(
     Ok(warnings)
 }
 
-/// A running share: the local server, the tunnel and the temp folder they serve.
+/// A share's temp folder, deleted when this is dropped: when the share ends, and also when starting
+/// it fails or is abandoned partway (the app quitting mid-remux drops the `start` future).
+struct ShareDir(PathBuf);
+
+impl Drop for ShareDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The local server's task, stopped when this is dropped.
+struct Server(JoinHandle<()>);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// A running share: the local server, the tunnel and the temp folder they serve. Dropping it ends
+/// all three (the tunnel is a `kill_on_drop` child).
 struct ActiveShare {
     url: String,
-    dir: PathBuf,
-    server: JoinHandle<()>,
     tunnel: Child,
+    _server: Server,
+    _dir: ShareDir,
 }
 
 impl ActiveShare {
     fn shutdown(mut self) {
         let _ = self.tunnel.start_kill();
-        self.server.abort();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // dropping the rest stops the server and deletes the folder
     }
 }
 
@@ -483,7 +531,12 @@ pub struct ShareResult {
 /// The one share that can be running at a time. Its methods must be called inside the tokio runtime
 /// the share runs on.
 #[derive(Default)]
-pub struct Sharer(Mutex<Option<ActiveShare>>);
+pub struct Sharer {
+    active: Mutex<Option<ActiveShare>>,
+    /// Held for the whole of `start`, so overlapping starts run one after the other and each ends
+    /// the share before it, rather than one replacing another's without cleaning it up.
+    starting: tokio::sync::Mutex<()>,
+}
 
 impl Sharer {
     /// Ends any earlier share, then remuxes `path` (with subtitle track `sub_index`, if any) into a
@@ -496,46 +549,31 @@ impl Sharer {
         sub_index: Option<u32>,
         progress: impl Fn(u8) + Send + Sync,
     ) -> Result<ShareResult, String> {
+        let _starting = self.starting.lock().await;
         self.stop();
         let path = video_arg(path)?;
-        let dir = fresh_share_dir()?;
+        // from here on, returning early or being dropped deletes the folder and stops the server
+        let dir = ShareDir(fresh_share_dir()?);
 
-        let warnings = match prepare_dir(tools, path, sub_index, &dir, &progress).await {
-            Ok(w) => w,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err(e);
-            }
-        };
+        let warnings = prepare_dir(tools, path, sub_index, &dir.0, &progress).await?;
 
-        let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
-            Ok(l) => l,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err(e.to_string());
-            }
-        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let router = share_router(&dir);
-        let server = tokio::spawn(async move {
+        let router = share_router(&dir.0);
+        let server = Server(tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
-        });
+        }));
 
-        let (url, tunnel) = match start_tunnel(tools, port).await {
-            Ok(t) => t,
-            Err(e) => {
-                server.abort();
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err(e);
-            }
-        };
+        let (url, tunnel) = start_tunnel(tools, port).await?;
 
         let url = format!("{url}/");
-        *self.0.lock().unwrap() = Some(ActiveShare {
+        *self.active.lock().unwrap() = Some(ActiveShare {
             url: url.clone(),
-            dir,
-            server,
             tunnel,
+            _server: server,
+            _dir: dir,
         });
         Ok(ShareResult { url, warnings })
     }
@@ -544,7 +582,7 @@ impl Sharer {
     pub fn stop(&self) -> bool {
         // the lock is held through shutdown, so an overlapping stop waits for this one to finish
         // rather than reporting nothing running while the tunnel is still closing
-        let mut active = self.0.lock().unwrap();
+        let mut active = self.active.lock().unwrap();
         match active.take() {
             Some(share) => {
                 share.shutdown();
@@ -556,7 +594,7 @@ impl Sharer {
 
     /// The running share's URL, if a share is running.
     pub fn url(&self) -> Option<String> {
-        self.0.lock().unwrap().as_ref().map(|s| s.url.clone())
+        self.active.lock().unwrap().as_ref().map(|s| s.url.clone())
     }
 }
 

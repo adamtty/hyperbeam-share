@@ -55,5 +55,6 @@ The app is built from Rust crates listed in `Cargo.lock`, among them
 window. All of them are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and
 similar), except `option-ext`, which is **MPL-2.0**: its unmodified source is at
 https://github.com/soc/option-ext and on crates.io. (`cbindgen`, also MPL-2.0, only runs during the
-build and isn't in the app.) Each crate's license text is in its source on crates.io; to list them
-with their licenses, run `cargo metadata --format-version 1 --filter-platform aarch64-apple-darwin`.
+build and isn't in the app.) Every crate's license, notice and copyright texts are in
+`THIRD_PARTY_LICENSES.txt`, which `scripts/third-party-licenses.py` writes from `Cargo.lock` into the
+app (`Contents/Resources`, beside this file) and which each release also attaches.

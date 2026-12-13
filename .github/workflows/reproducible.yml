@@ -15,6 +15,7 @@ on:
       - "scripts/build-app.sh"
       - "scripts/build-ffmpeg.sh"
       - "scripts/unsigned-hash.py"
+      - "scripts/third-party-licenses.py"
       - "Cargo.toml"
       - "Cargo.lock"
       - "app/Cargo.toml"
