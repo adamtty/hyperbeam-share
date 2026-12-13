@@ -80,9 +80,13 @@ cargo run -p hyperbeam-share [-- video]    # the GPUI app; a debug build finds t
 cargo run -p hyperbeam-core --example share -- video [subtitle index]   # share from the terminal, no window
 ```
 
-Still to do before it can replace the Tauri app: bundling the `.app` (icon, `Info.plist`, the
-three tools in `Contents/MacOS`), then moving signing, notarisation, CI, the release workflow and
-the reproducible-build check over to it.
+`scripts/bundle-app.sh` builds it as `target/release/bundle/macos/Hyperbeam Share.app`, laid out
+like the Tauri bundle (the app and the three tools in `Contents/MacOS`, the icon, `Info.plist` from
+`app/macos/`), with paths remapped as in `build-app.sh` and everything signed with the hardened
+runtime: ad hoc by default, or with the Developer ID named in `APPLE_SIGNING_IDENTITY`.
+
+Still to do before it can replace the Tauri app: notarisation, then moving CI, the release
+workflow and the reproducible-build check over to it.
 
 ## Sidecars
 

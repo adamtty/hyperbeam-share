@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Div, FocusHandle, Global, KeyBinding, Menu, MenuItem,
-    PathPromptOptions, Role, SharedString, Stateful, SystemMenuType, Task, TitlebarOptions,
-    Toggled, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
+    ActivityGuard, App, Bounds, ClipboardItem, Context, Div, FocusHandle, Global, KeyBinding, Menu,
+    MenuItem, PathPromptOptions, Role, SharedString, Stateful, SystemMenuType, Task,
+    TitlebarOptions, Toggled, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
+    rgb, size,
 };
 use gpui_platform::application;
 use hyperbeam_core::{self as core, Sharer, SubtitleTrack, Tools, UpdateInfo};
@@ -124,6 +125,10 @@ struct ShareWindow {
     update: Option<UpdateInfo>,
     /// Showing "Copied!", until this task resets it.
     copied: Option<Task<()>>,
+    /// Held from Prepare & Share until the share ends. Without it macOS puts the app on App Nap once
+    /// it's in the background, which stops the window redrawing (so it can sit on "starting the
+    /// tunnel…" after the share is up) and throttles the server Hyperbeam is streaming from.
+    awake: Option<ActivityGuard>,
 }
 
 impl ShareWindow {
@@ -170,6 +175,7 @@ impl ShareWindow {
             share_url: None,
             update: None,
             copied: None,
+            awake: None,
         }
     }
 
@@ -265,6 +271,10 @@ impl ShareWindow {
             return;
         };
         self.preparing = true;
+        self.awake = Some(
+            cx.background_executor()
+                .prevent_app_nap("Preparing and serving a video for Hyperbeam"),
+        );
         self.status =
             "Remuxing and starting the tunnel — this can take a little while for large files…"
                 .into();
@@ -306,6 +316,7 @@ impl ShareWindow {
                     // start ends any earlier share before it begins, so nothing is running now
                     Err(e) => {
                         this.share_url = None;
+                        this.awake = None;
                         this.status = format!("Failed: {e}").into();
                     }
                 }
@@ -320,6 +331,7 @@ impl ShareWindow {
         let stopped = cx.try_global::<Backend>().is_some_and(Backend::stop);
         self.share_url = None;
         self.copied = None;
+        self.awake = None;
         self.status = if stopped {
             "Stopped — tunnel closed and temp files removed.".into()
         } else {
