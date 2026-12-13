@@ -1,0 +1,15 @@
+[package]
+name = "hyperbeam-share"
+description = "Remux a local video, extract subtitles, serve it locally, tunnel it out, hand you a URL for Hyperbeam."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hyperbeam-core = { path = "../core" }
+gpui = "0.3"
+# font-kit is the macOS text system (there is no text without it). runtime_shaders compiles the shaders at
+# launch, so building needs no Metal toolchain (Xcode installs that separately).
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }

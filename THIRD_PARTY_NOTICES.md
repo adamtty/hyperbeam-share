@@ -5,12 +5,12 @@ the player page, the following third-party files.
 
 ## JASSUB 2.5.15
 
-`src-tauri/assets/jassub/` holds the [JASSUB](https://github.com/ThaUnknown/jassub) subtitle renderer:
+`core/assets/jassub/` holds the [JASSUB](https://github.com/ThaUnknown/jassub) subtitle renderer:
 `jassub-worker.wasm`, `jassub-worker-modern.wasm` and `default.woff2` are byte-identical to the
 `jassub@2.5.15` npm release, and `jassub.js` / `jassub-worker.js` are JASSUB's JavaScript.
 
 - **JASSUB**: MIT License, © 2021–2022 JASSUB contributors and © 2017–2021 JavascriptSubtitlesOctopus
-  contributors. Full text in [`src-tauri/assets/jassub/LICENSE`](src-tauri/assets/jassub/LICENSE).
+  contributors. Full text in [`core/assets/jassub/LICENSE`](core/assets/jassub/LICENSE).
 
 The WebAssembly files are JASSUB's build of these libraries, each under its own license (source and
 full license texts at the links):
@@ -30,12 +30,12 @@ how the WebAssembly is produced, so it can be rebuilt with a modified FriBidi.
 
 The default subtitle font, © 2010 Google Corporation and © 2012 Red Hat, Inc., with Reserved Font
 Names Arimo, Tinos, Cousine and Liberation. Licensed under the SIL Open Font License 1.1; full text in
-[`src-tauri/assets/jassub/default.woff2.OFL.txt`](src-tauri/assets/jassub/default.woff2.OFL.txt).
+[`core/assets/jassub/default.woff2.OFL.txt`](core/assets/jassub/default.woff2.OFL.txt).
 "Liberation" is a trademark of Red Hat, Inc.
 
 ## Bundled in releases, not stored in this repository
 
-`ffmpeg`, `ffprobe` and `cloudflared` live in `src-tauri/binaries/` (git-ignored) and are bundled into
+`ffmpeg`, `ffprobe` and `cloudflared` live in `binaries/` (git-ignored) and are bundled into
 the built app:
 
 - **FFmpeg 9.0.1** (`ffmpeg`, `ffprobe`): built by the release workflow from FFmpeg's signed source
@@ -47,3 +47,14 @@ the built app:
 
 If you build and distribute the app with different binaries (a GPL ffmpeg, for example), their license
 terms apply to what you distribute.
+
+## Rust crates compiled into the app
+
+The app is built from Rust crates listed in `Cargo.lock`, among them
+[GPUI](https://github.com/zed-industries/gpui) (**Apache-2.0**, © Zed Industries), which draws the
+window. All of them are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and
+similar), except `option-ext`, which is **MPL-2.0**: its unmodified source is at
+https://github.com/soc/option-ext and on crates.io. (`cbindgen`, also MPL-2.0, only runs during the
+build and isn't in the app.) Every crate's license, notice and copyright texts are in
+`THIRD_PARTY_LICENSES.txt`, which `scripts/third-party-licenses.py` writes from `Cargo.lock` into the
+app (`Contents/Resources`, beside this file) and which each release also attaches.

@@ -1,0 +1,10 @@
+# Advisories osv-scanner (and OpenSSF Scorecard) may skip for Cargo.lock, with the reason. Neither is a vulnerability:
+# both are RustSec "unmaintained" notices.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser is unmaintained (no known vulnerability). GPUI uses it to read font tables, and only for the system fonts the app draws its own text with, never fonts from a video."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained (no known vulnerability). It's in Cargo.lock only through image's optional AVIF encoder (ravif → rav1e), which no target of the app enables: `cargo tree -i rav1e --target all` prints nothing. It's a compile-time macro, so nothing of it would reach the binary anyway."

@@ -1,0 +1,14 @@
+# The app (a GPUI window) and the logic under it. fuzz/ is its own workspace, so the app never builds it.
+[workspace]
+members = ["core", "app"]
+exclude = ["fuzz"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.5"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

@@ -1,5 +1,4 @@
-/src-tauri/target/
-/src-tauri/gen/schemas/
-# Sidecars are large; see README for how to populate them.
-/src-tauri/binaries/
+/target/
+# The bundled tools are large; see the README for how to get them.
+/binaries/
 .DS_Store

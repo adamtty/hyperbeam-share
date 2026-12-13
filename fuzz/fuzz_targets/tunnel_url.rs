@@ -3,7 +3,7 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 
-#[path = "../../src/parse.rs"]
+#[path = "../../core/src/parse.rs"]
 #[allow(dead_code)] // each target uses part of it
 mod parse;
 

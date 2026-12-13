@@ -2,7 +2,9 @@
 # Rebuilds a published release from source and checks it matches, file by file.
 #   scripts/verify-release.sh v0.2.0
 #
-# Works for releases that attach a BUILDINFO file and build through scripts/build-app.sh (those after v0.1.1).
+# Works for releases that attach a BUILDINFO file and build through scripts/build-app.sh (those after v0.1.1): the
+# Tauri app up to v0.1.5, and the native (GPUI) app after it. It builds the tag's own source with the tag's own
+# build script, setting up whichever layout that source has.
 #
 # Run it from a clone of this repository on an Apple Silicon Mac, with the Xcode version the release was built with
 # (BUILDINFO, attached to the release, says which; older Xcode versions are at developer.apple.com/download). It needs
@@ -11,8 +13,8 @@
 #
 # Code signatures can't match: a Developer ID signature records a certificate and a time, and even an ad-hoc signature
 # depends on the signing tool's version. So executables are compared without their signatures
-# (scripts/unsigned-hash.py), and the bundle's signature file (_CodeSignature/CodeResources) is skipped. Every other
-# byte has to match.
+# (scripts/unsigned-hash.py), and the bundle's signature file (_CodeSignature/CodeResources) is skipped, as is the
+# notarisation ticket a notarised release has stapled to it (Contents/CodeResources). Every other byte has to match.
 set -euo pipefail
 tag=${1:?usage: scripts/verify-release.sh <tag, e.g. v0.2.0>}
 repo=${REPO:-adamtty/hyperbeam-share}
@@ -61,17 +63,25 @@ src=$work/src
 env_of() { sed -n "s/^  $1: //p" "$src/.github/workflows/release.yml" | head -1; }
 rust=$(env_of RUST_VERSION); tauri=$(env_of TAURI_CLI_VERSION)
 cf=$(env_of CLOUDFLARED_VERSION); team=$(env_of CLOUDFLARED_TEAM)
-echo "rust $rust, tauri-cli $tauri, cloudflared $cf"
+# Releases up to v0.1.5 are the Tauri app (src-tauri/, built with tauri-cli); later ones are the native app at the root.
+if [ -d "$src/src-tauri" ]; then
+  bins="$src/src-tauri/binaries"; bundle_dir="$src/src-tauri/target/release/bundle/macos"
+else
+  bins="$src/binaries"; bundle_dir="$src/target/release/bundle/macos"
+fi
+echo "rust $rust, cloudflared $cf${tauri:+, tauri-cli $tauri}"
 rustup toolchain install "$rust" --profile minimal >/dev/null
 export RUSTUP_TOOLCHAIN=$rust
-cargo install tauri-cli --version "$tauri" --locked --root "$work/tools" >/dev/null 2>&1
-export PATH="$work/tools/bin:$PATH"
+if [ -n "$tauri" ]; then
+  cargo install tauri-cli --version "$tauri" --locked --root "$work/tools" >/dev/null 2>&1
+  export PATH="$work/tools/bin:$PATH"
+fi
 
 say "ffmpeg (from FFmpeg's signed source)"
 "$src/scripts/build-ffmpeg.sh" "$work/ffmpeg" >"$work/ffmpeg.log" 2>&1 || { tail -20 "$work/ffmpeg.log"; exit 1; }
-mkdir -p "$src/src-tauri/binaries"
-cp "$work/ffmpeg/ffmpeg" "$src/src-tauri/binaries/ffmpeg-aarch64-apple-darwin"
-cp "$work/ffmpeg/ffprobe" "$src/src-tauri/binaries/ffprobe-aarch64-apple-darwin"
+mkdir -p "$bins"
+cp "$work/ffmpeg/ffmpeg" "$bins/ffmpeg-aarch64-apple-darwin"
+cp "$work/ffmpeg/ffprobe" "$bins/ffprobe-aarch64-apple-darwin"
 
 say "cloudflared $cf (Cloudflare's release, Apple signature checked)"
 (cd "$work" && curl -fsSLO "https://github.com/cloudflare/cloudflared/releases/download/$cf/cloudflared-darwin-arm64.tgz" \
@@ -79,7 +89,7 @@ say "cloudflared $cf (Cloudflare's release, Apple signature checked)"
 codesign --verify --strict \
   -R="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$team\"" \
   "$work/cloudflared"
-cp "$work/cloudflared" "$src/src-tauri/binaries/cloudflared-aarch64-apple-darwin"
+cp "$work/cloudflared" "$bins/cloudflared-aarch64-apple-darwin"
 
 say "Building the app"
 APPLE_SIGNING_IDENTITY=- "$src/scripts/build-app.sh" >"$work/build.log" 2>&1 || { tail -20 "$work/build.log"; exit 1; }
@@ -87,9 +97,11 @@ APPLE_SIGNING_IDENTITY=- "$src/scripts/build-app.sh" >"$work/build.log" 2>&1 || 
 say "Comparing"
 mkdir "$work/published"
 ditto -x -k "$work/release/$zip" "$work/published"
-mine="$src/src-tauri/target/release/bundle/macos/Hyperbeam Share.app"
+mine="$bundle_dir/Hyperbeam Share.app"
 theirs="$work/published/Hyperbeam Share.app"
-list() { (cd "$1" && find . -type f ! -path './Contents/_CodeSignature/*' | LC_ALL=C sort); }
+list() {
+  (cd "$1" && find . -type f ! -path './Contents/_CodeSignature/*' ! -path './Contents/CodeResources' | LC_ALL=C sort)
+}
 if ! diff <(list "$theirs") <(list "$mine") >/dev/null; then
   echo "different files in the bundle:"; diff <(list "$theirs") <(list "$mine") | sed 's/^/  /'; exit 1
 fi

@@ -54,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          FUZZ_PATHS: '^(src-tauri/src/|src-tauri/fuzz/fuzz_targets/|src-tauri/fuzz/corpus/)'
+          FUZZ_PATHS: '^(core/src/parse\.rs$|fuzz/fuzz_targets/|fuzz/corpus/)'
           DOCS_PATHS: '^(.*\.md|docs/|LICENSE$|\.github/ISSUE_TEMPLATE/)'
         run: |
           everything() {
@@ -95,9 +95,6 @@ jobs:
       - name: shellcheck
         run: pipx run --spec "shellcheck-py==${SHELLCHECK_VERSION}" shellcheck scripts/*.sh
 
-      - name: JavaScript parses
-        run: node --check src/main.js
-
   rust:
     name: Rust
     needs: changes
@@ -126,29 +123,18 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            src-tauri/target
-          key: rust-${{ env.RUST_VERSION }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-
-      # tauri-build wants the sidecars to exist; tests never run them
-      - name: Placeholder sidecars
-        run: |
-          mkdir -p src-tauri/binaries
-          for b in ffmpeg ffprobe cloudflared; do
-            printf '#!/bin/sh\nexit 1\n' > "src-tauri/binaries/$b-aarch64-apple-darwin"
-            chmod +x "src-tauri/binaries/$b-aarch64-apple-darwin"
-          done
+            target
+          key: rust-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
 
       - name: rustfmt
-        working-directory: src-tauri
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: clippy
-        working-directory: src-tauri
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # the core's tests run stand-in ffmpeg and cloudflared scripts, so they need neither
       - name: Tests
-        working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test --locked --workspace
 
   fuzz:
     name: Fuzz
@@ -178,14 +164,13 @@ jobs:
           cargo +"$RUST_NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
 
       - name: rustfmt and clippy (fuzz targets)
-        working-directory: src-tauri/fuzz
+        working-directory: fuzz
         run: |
           cargo +"$RUST_NIGHTLY" fmt --check
           cargo +"$RUST_NIGHTLY" clippy --locked --bins -- -D warnings
 
       # coverage-guided (libFuzzer); -timeout makes any input slower than 10 s a failure
       - name: Fuzz
-        working-directory: src-tauri
         run: |
           for t in ffprobe_json tunnel_url; do
             mkdir -p "$RUNNER_TEMP/corpus/$t"
@@ -198,5 +183,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes
-          path: src-tauri/fuzz/artifacts/
+          path: fuzz/artifacts/
           retention-days: 14

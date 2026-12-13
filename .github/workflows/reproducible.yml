@@ -15,10 +15,12 @@ on:
       - "scripts/build-app.sh"
       - "scripts/build-ffmpeg.sh"
       - "scripts/unsigned-hash.py"
-      - "src-tauri/Cargo.toml"
-      - "src-tauri/Cargo.lock"
-      - "src-tauri/build.rs"
-      - "src-tauri/tauri.conf.json"
+      - "scripts/third-party-licenses.py"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "app/Cargo.toml"
+      - "app/macos/**"
+      - "core/Cargo.toml"
   schedule:
     - cron: "41 5 * * 2"
   workflow_dispatch:
@@ -62,7 +64,7 @@ jobs:
         env:
           DIR: ${{ matrix.dir }}
         run: |
-          for v in RUST_VERSION TAURI_CLI_VERSION CLOUDFLARED_VERSION CLOUDFLARED_TEAM XCODE_VERSION; do
+          for v in RUST_VERSION CLOUDFLARED_VERSION CLOUDFLARED_TEAM XCODE_VERSION; do
             val=$(sed -n "s/^  $v: \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$DIR/.github/workflows/release.yml" | head -1)
             [ -n "$val" ] || { echo "::error::$v not found in release.yml"; exit 1; }
             echo "$v=$val" >> "$GITHUB_ENV"
@@ -74,20 +76,19 @@ jobs:
           sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
           xcodebuild -version
 
-      - name: Rust toolchain and tauri-cli
+      - name: Rust toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-          cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
 
       - name: ffmpeg and ffprobe
         env:
           DIR: ${{ matrix.dir }}
         run: |
           "$DIR/scripts/build-ffmpeg.sh" "$RUNNER_TEMP/ffmpeg"
-          mkdir -p "$DIR/src-tauri/binaries"
-          cp "$RUNNER_TEMP/ffmpeg/ffmpeg" "$DIR/src-tauri/binaries/ffmpeg-aarch64-apple-darwin"
-          cp "$RUNNER_TEMP/ffmpeg/ffprobe" "$DIR/src-tauri/binaries/ffprobe-aarch64-apple-darwin"
+          mkdir -p "$DIR/binaries"
+          cp "$RUNNER_TEMP/ffmpeg/ffmpeg" "$DIR/binaries/ffmpeg-aarch64-apple-darwin"
+          cp "$RUNNER_TEMP/ffmpeg/ffprobe" "$DIR/binaries/ffprobe-aarch64-apple-darwin"
 
       - name: cloudflared
         env:
@@ -99,7 +100,7 @@ jobs:
           codesign --verify --strict --verbose=2 \
             -R="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$CLOUDFLARED_TEAM\"" \
             cloudflared
-          cp cloudflared "$GITHUB_WORKSPACE/$DIR/src-tauri/binaries/cloudflared-aarch64-apple-darwin"
+          cp cloudflared "$GITHUB_WORKSPACE/$DIR/binaries/cloudflared-aarch64-apple-darwin"
 
       - name: Build
         env:
@@ -109,7 +110,7 @@ jobs:
         run: |
           if [ -n "$CARGO_HOME_NAME" ]; then export CARGO_HOME="$RUNNER_TEMP/$CARGO_HOME_NAME"; fi
           "$DIR/scripts/build-app.sh"
-          tar -C "$DIR/src-tauri/target/release/bundle/macos" -cf "$RUNNER_TEMP/app.tar" "Hyperbeam Share.app"
+          tar -C "$DIR/target/release/bundle/macos" -cf "$RUNNER_TEMP/app.tar" "Hyperbeam Share.app"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

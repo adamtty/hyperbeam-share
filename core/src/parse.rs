@@ -1,6 +1,5 @@
 //! Parsing of what ffprobe and cloudflared print. ffprobe's output carries the video file's own
-//! metadata (track titles, languages), so it's treated as untrusted. This module uses no Tauri, so
-//! the fuzz targets in `fuzz/` include it directly.
+//! metadata (track titles, languages), so it's treated as untrusted.
 
 use regex::Regex;
 use serde::Serialize;
