@@ -64,6 +64,26 @@ pkill -f 'Hyperbeam Share.app/Contents/MacOS/cloudflared'
 - `src-tauri/assets/jassub/`: JASSUB renderer files, embedded into the binary
 - `src-tauri/binaries/`: sidecars (git-ignored, see below)
 
+### Native rewrite (GPUI, in progress)
+
+The app is being rebuilt as a native [GPUI](https://gpui.rs) window, with no webview. Until it
+replaces the Tauri app, both live side by side and releases still come from `src-tauri`.
+
+- `core/`: the remux, subtitle, server and tunnel logic, with no UI. It runs the tools with
+  `tokio::process` rather than Tauri's sidecar API, so it works under any front end.
+- `app/`: the GPUI window. Same states and messages as the Tauri one; subtitle tracks are a radio
+  list, and it adds keyboard navigation (Tab, Space/Enter), ⌘O to choose a video and real menus.
+
+```sh
+cargo test --workspace                     # the core's tests, with stand-in ffmpeg/cloudflared scripts
+cargo run -p hyperbeam-share [-- video]    # the GPUI app; a debug build finds the tools in src-tauri/binaries
+cargo run -p hyperbeam-core --example share -- video [subtitle index]   # share from the terminal, no window
+```
+
+Still to do before it can replace the Tauri app: bundling the `.app` (icon, `Info.plist`, the
+three tools in `Contents/MacOS`), then moving signing, notarisation, CI, the release workflow and
+the reproducible-build check over to it.
+
 ## Sidecars
 
 Tauri needs `ffmpeg`, `ffprobe` and `cloudflared` in `src-tauri/binaries/` with the target triple

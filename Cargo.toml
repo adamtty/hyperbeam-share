@@ -1,0 +1,15 @@
+# The GPUI app and the logic it shares. src-tauri is the current release and builds on its own until the
+# GPUI app replaces it.
+[workspace]
+members = ["core", "app"]
+exclude = ["src-tauri"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.5"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

@@ -1,0 +1,18 @@
+[package]
+name = "hyperbeam-core"
+description = "Remuxes a video, extracts its subtitles, serves them locally and tunnels them out. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = "0.8"
+tower-http = { version = "0.7", features = ["fs"] }
+tokio = { version = "1", features = ["net", "time", "process", "io-util", "rt", "sync", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util"] }
