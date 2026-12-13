@@ -1,8 +1,7 @@
-# The GPUI app and the logic it shares. src-tauri is the current release and builds on its own until the
-# GPUI app replaces it.
+# The app (a GPUI window) and the logic under it. fuzz/ is its own workspace, so the app never builds it.
 [workspace]
 members = ["core", "app"]
-exclude = ["src-tauri"]
+exclude = ["fuzz"]
 resolver = "3"
 
 [workspace.package]

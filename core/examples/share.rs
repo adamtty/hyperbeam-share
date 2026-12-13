@@ -3,7 +3,7 @@
 //!
 //!     cargo run -p hyperbeam-core --example share -- <video> [subtitle stream index]
 //!
-//! It uses the tools in src-tauri/binaries (see the README) and shares until you press Enter.
+//! It uses the tools in binaries/ (see the README) and shares until you press Enter.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ async fn main() -> Result<(), String> {
         .map(|i| i.parse::<u32>().map_err(|e| e.to_string()))
         .transpose()?;
 
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/binaries");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../binaries");
     let tools = Tools::in_dir(&dir, &format!("-{}-apple-darwin", std::env::consts::ARCH));
     if !tools.missing().is_empty() {
         return Err(format!(

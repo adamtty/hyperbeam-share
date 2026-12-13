@@ -15,7 +15,7 @@ Only the latest release, and the latest commit on `main`, are supported.
 
 ## Scope
 
-In scope: the app (`src/`, `src-tauri/`), the player page it serves, `scripts/build-ffmpeg.sh` and the
+In scope: the app (`app/`, `core/`), the player page it serves, the build and signing scripts and the
 release workflow. Especially interesting: anything that exposes more than the one video you chose to
 share, lets the page or a video's metadata run code in the app, keeps a share reachable after you
 stop it, or lets someone tamper with a release.

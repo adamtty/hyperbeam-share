@@ -95,7 +95,7 @@ impl Backend {
 }
 
 /// ffmpeg, ffprobe and cloudflared sit beside the executable in the app bundle (Contents/MacOS). A
-/// debug build run with `cargo run` also looks in src-tauri/binaries, where the README has them put.
+/// debug build run with `cargo run` also looks in binaries/, where the README has them put.
 fn find_tools() -> Tools {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -104,7 +104,7 @@ fn find_tools() -> Tools {
     let bundled = Tools::in_dir(&exe_dir, "");
     #[cfg(debug_assertions)]
     if !bundled.missing().is_empty() {
-        let dev_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/binaries");
+        let dev_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../binaries");
         let suffix = format!("-{}-apple-darwin", std::env::consts::ARCH);
         return Tools::in_dir(&dev_dir, &suffix);
     }
@@ -136,9 +136,9 @@ struct ShareWindow {
     update: Option<UpdateInfo>,
     /// Showing "Copied!", until this task resets it.
     copied: Option<Task<()>>,
-    /// Held from Prepare & Share until the share ends. Without it macOS puts the app on App Nap once
-    /// it's in the background, which stops the window redrawing (so it can sit on "starting the
-    /// tunnel…" after the share is up) and throttles the server Hyperbeam is streaming from.
+    /// Held while a share is starting or running, so that macOS doesn't put the app on App Nap in
+    /// the background, which lowers its priority and throttles its timers: the remux, the tunnel
+    /// and the server Hyperbeam is streaming from all run in this process.
     awake: Option<ActivityGuard>,
 }
 
@@ -204,6 +204,22 @@ impl ShareWindow {
 
     fn can_share(&self) -> bool {
         self.can_choose() && self.ready
+    }
+
+    /// Keeps the app off App Nap until `sleep_if_idle` finds no share starting or running.
+    fn stay_awake(&mut self, cx: &mut Context<Self>) {
+        if self.awake.is_none() {
+            self.awake = Some(
+                cx.background_executor()
+                    .prevent_app_nap("Preparing or serving a video for Hyperbeam"),
+            );
+        }
+    }
+
+    fn sleep_if_idle(&mut self) {
+        if !self.preparing && !self.sharing() {
+            self.awake = None;
+        }
     }
 
     fn choose_video(&mut self, cx: &mut Context<Self>) {
@@ -282,10 +298,7 @@ impl ShareWindow {
             return;
         };
         self.preparing = true;
-        self.awake = Some(
-            cx.background_executor()
-                .prevent_app_nap("Preparing and serving a video for Hyperbeam"),
-        );
+        self.stay_awake(cx);
         self.status =
             "Remuxing and starting the tunnel — this can take a little while for large files…"
                 .into();
@@ -327,10 +340,10 @@ impl ShareWindow {
                     // start ends any earlier share before it begins, so nothing is running now
                     Err(e) => {
                         this.share_url = None;
-                        this.awake = None;
                         this.status = format!("Failed: {e}").into();
                     }
                 }
+                this.sleep_if_idle();
                 cx.notify();
             })
             .ok();
@@ -342,7 +355,7 @@ impl ShareWindow {
         let stopped = cx.try_global::<Backend>().is_some_and(Backend::stop);
         self.share_url = None;
         self.copied = None;
-        self.awake = None;
+        self.sleep_if_idle();
         self.status = if stopped {
             "Stopped — tunnel closed and temp files removed.".into()
         } else {
@@ -691,7 +704,7 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         set_menus(cx);
 
-        // One window: closing it quits, like the Tauri app did.
+        // One window: closing it quits.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -721,9 +734,15 @@ fn main() {
             |window, cx| {
                 cx.new(|cx| {
                     let mut view = ShareWindow::new(window, cx);
-                    // `hyperbeam-share <video>` starts with that video chosen
-                    if let Some(path) = std::env::args_os().nth(1) {
-                        view.probe(PathBuf::from(path), cx);
+                    // `hyperbeam-share <video>` starts with that video chosen. It's made absolute
+                    // here (the core takes nothing else); anything that isn't an existing file, like
+                    // the -psn_ argument older macOS versions pass, is ignored.
+                    if let Some(path) = std::env::args_os()
+                        .nth(1)
+                        .and_then(|arg| std::fs::canonicalize(arg).ok())
+                        .filter(|path| path.is_file())
+                    {
+                        view.probe(path, cx);
                     }
                     view
                 })

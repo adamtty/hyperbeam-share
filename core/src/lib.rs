@@ -16,28 +16,25 @@ use tower_http::services::ServeDir;
 pub mod parse;
 pub use parse::SubtitleTrack;
 
-const PLAYER_HTML: &str = include_str!("../../src-tauri/assets/player.html");
+const PLAYER_HTML: &str = include_str!("../assets/player.html");
 
 const JASSUB_ASSETS: &[(&str, &[u8])] = &[
-    (
-        "jassub.js",
-        include_bytes!("../../src-tauri/assets/jassub/jassub.js"),
-    ),
+    ("jassub.js", include_bytes!("../assets/jassub/jassub.js")),
     (
         "jassub-worker.js",
-        include_bytes!("../../src-tauri/assets/jassub/jassub-worker.js"),
+        include_bytes!("../assets/jassub/jassub-worker.js"),
     ),
     (
         "jassub-worker.wasm",
-        include_bytes!("../../src-tauri/assets/jassub/jassub-worker.wasm"),
+        include_bytes!("../assets/jassub/jassub-worker.wasm"),
     ),
     (
         "jassub-worker-modern.wasm",
-        include_bytes!("../../src-tauri/assets/jassub/jassub-worker-modern.wasm"),
+        include_bytes!("../assets/jassub/jassub-worker-modern.wasm"),
     ),
     (
         "default.woff2",
-        include_bytes!("../../src-tauri/assets/jassub/default.woff2"),
+        include_bytes!("../assets/jassub/default.woff2"),
     ),
 ];
 
@@ -63,7 +60,7 @@ pub struct Tools {
 
 impl Tools {
     /// The three tools in `dir`, each named with `suffix` after it (e.g. "-aarch64-apple-darwin" for
-    /// the copies in `src-tauri/binaries`, or "" inside the app bundle).
+    /// the copies in `binaries/`, or "" inside the app bundle).
     pub fn in_dir(dir: &Path, suffix: &str) -> Self {
         let tool = |name: &str| dir.join(format!("{name}{suffix}"));
         Tools {
@@ -97,6 +94,15 @@ pub fn is_video(path: &Path) -> bool {
 fn utf8(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| "The file's path isn't valid UTF-8, so ffmpeg can't be given it.".into())
+}
+
+/// The chosen video's path as ffprobe and ffmpeg are given it. Only an absolute path is taken: it
+/// starts with "/", so neither tool can mistake it for an option, however the file is named.
+fn video_arg(path: &Path) -> Result<&str, String> {
+    if !path.is_absolute() {
+        return Err(format!("{} isn't an absolute path.", path.display()));
+    }
+    utf8(path)
 }
 
 fn command(program: &Path) -> Command {
@@ -256,7 +262,7 @@ async fn probe_codec(tools: &Tools, path: &str, selector: &str) -> Result<Option
 
 /// The video's subtitle tracks, for the window to offer.
 pub async fn probe_subtitles(tools: &Tools, path: &Path) -> Result<Vec<SubtitleTrack>, String> {
-    subtitle_tracks(tools, utf8(path)?).await
+    subtitle_tracks(tools, video_arg(path)?).await
 }
 
 async fn subtitle_tracks(tools: &Tools, path: &str) -> Result<Vec<SubtitleTrack>, String> {
@@ -491,7 +497,7 @@ impl Sharer {
         progress: impl Fn(u8) + Send + Sync,
     ) -> Result<ShareResult, String> {
         self.stop();
-        let path = utf8(path)?;
+        let path = video_arg(path)?;
         let dir = fresh_share_dir()?;
 
         let warnings = match prepare_dir(tools, path, sub_index, &dir, &progress).await {

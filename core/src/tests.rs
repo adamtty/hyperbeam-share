@@ -235,3 +235,20 @@ async fn a_tunnel_that_exits_fails_at_once() {
     // not after the 45 second timeout
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+#[tokio::test]
+async fn only_absolute_video_paths_reach_the_tools() {
+    // ffprobe here would succeed with no tracks, so an error can only come from the path check
+    let fake = FakeTools::new("relative", "exit 0", "exit 0");
+    std::fs::write(&fake.tools.ffprobe, "#!/bin/sh\necho '{}'\n").unwrap();
+    for path in ["-show_entries.mkv", "film.mkv", "./film.mkv"] {
+        let err = probe_subtitles(&fake.tools, Path::new(path))
+            .await
+            .unwrap_err();
+        assert!(err.contains("isn't an absolute path"), "{path}: {err}");
+    }
+    let tracks = probe_subtitles(&fake.tools, Path::new("/videos/film.mkv"))
+        .await
+        .unwrap();
+    assert!(tracks.is_empty());
+}

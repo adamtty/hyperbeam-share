@@ -1,7 +1,7 @@
 name: Release
 
 # Pushing a tag like v0.2.0 builds the app on macOS and publishes it as a GitHub release.
-# The tag must match the version in tauri.conf.json and Cargo.toml.
+# The tag must match the version in Cargo.toml.
 # "Run workflow", and pull requests that touch the release build, do a dry run: the same build and packaging, ad-hoc signed, published nowhere.
 
 on:
@@ -14,7 +14,8 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/build-ffmpeg.sh"
       - "scripts/build-app.sh"
-      - "src-tauri/tauri.conf.json"
+      - "scripts/sign-release.sh"
+      - "app/macos/**"
 
 permissions: {}
 
@@ -25,8 +26,6 @@ concurrency:
 env:
   # renovate: datasource=github-releases depName=rust-lang/rust
   RUST_VERSION: 1.100.1
-  # renovate: datasource=crate depName=tauri-cli
-  TAURI_CLI_VERSION: 2.12.3
   # cloudflared is bundled as Cloudflare ships it, verified by its Apple code signature: a Developer ID certificate
   # from Apple for Cloudflare's team. No hash to pin, so a version bump needs nothing else changed.
   # renovate: datasource=github-releases depName=cloudflare/cloudflared
@@ -65,25 +64,24 @@ jobs:
         if: github.event_name == 'push'
         run: |
           tag=${GITHUB_REF_NAME#v}
-          conf=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
-          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -1)
-          if [ "$tag" != "$conf" ] || [ "$tag" != "$crate" ]; then
-            echo "::error::tag v$tag doesn't match tauri.conf.json ($conf) and Cargo.toml ($crate)"
+          # the workspace's version, which the app and its Info.plist take
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "$tag" != "$crate" ]; then
+            echo "::error::tag v$tag doesn't match Cargo.toml ($crate)"
             exit 1
           fi
 
-      - name: Rust toolchain and tauri-cli
+      - name: Rust toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-          cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
 
       - name: ffmpeg and ffprobe (LGPL, built from FFmpeg's signed source)
         run: |
           scripts/build-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
-          mkdir -p src-tauri/binaries
-          cp "$RUNNER_TEMP/ffmpeg/ffmpeg" src-tauri/binaries/ffmpeg-aarch64-apple-darwin
-          cp "$RUNNER_TEMP/ffmpeg/ffprobe" src-tauri/binaries/ffprobe-aarch64-apple-darwin
+          mkdir -p binaries
+          cp "$RUNNER_TEMP/ffmpeg/ffmpeg" binaries/ffmpeg-aarch64-apple-darwin
+          cp "$RUNNER_TEMP/ffmpeg/ffprobe" binaries/ffprobe-aarch64-apple-darwin
 
       - name: cloudflared (Cloudflare's release, Apple signature checked)
         run: |
@@ -94,7 +92,7 @@ jobs:
           codesign --verify --strict --verbose=2 \
             -R="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$CLOUDFLARED_TEAM\"" \
             cloudflared
-          cp cloudflared "$GITHUB_WORKSPACE/src-tauri/binaries/cloudflared-aarch64-apple-darwin"
+          cp cloudflared "$GITHUB_WORKSPACE/binaries/cloudflared-aarch64-apple-darwin"
 
       # Signing happens in a second pass (below), so the Apple secrets are never in the environment
       # while dependency code (build scripts, proc-macros) runs.
@@ -119,7 +117,7 @@ jobs:
         run: scripts/build-app.sh
 
       # Everything is compiled already (same script, same flags), so cargo has nothing to rebuild and no dependency code
-      # runs again: this pass only re-bundles, signs with the Developer ID and notarises.
+      # runs again: this pass only re-bundles, signs with the Developer ID and notarises (scripts/sign-release.sh).
       - name: Sign and notarise
         if: env.SIGNED == '1'
         env:
@@ -135,11 +133,11 @@ jobs:
           printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH"
           unset APPLE_API_KEY_P8
           trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
-          scripts/build-app.sh
+          scripts/sign-release.sh
 
       - name: Check the signature
         run: |
-          app="src-tauri/target/release/bundle/macos/Hyperbeam Share.app"
+          app="target/release/bundle/macos/Hyperbeam Share.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           if [ "$SIGNED" = 1 ]; then
             spctl --assess --type execute --verbose=4 "$app"
@@ -151,7 +149,7 @@ jobs:
           mkdir dist
           # a tag on release; on a pull-request dry run the ref is "3/merge", so no slashes in the name
           zip="dist/Hyperbeam-Share-${GITHUB_REF_NAME//\//-}-macos-arm64.zip"
-          ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Hyperbeam Share.app" "$zip"
+          ditto -c -k --keepParent "target/release/bundle/macos/Hyperbeam Share.app" "$zip"
           cp "$RUNNER_TEMP"/ffmpeg/source/* dist/
           cp THIRD_PARTY_NOTICES.md dist/
           # what a rebuild needs to match
@@ -160,7 +158,6 @@ jobs:
             echo "xcode: $(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//')"
             echo "macos-sdk: $(xcrun --show-sdk-version)"
             echo "rust: $(rustc -V)"
-            echo "tauri-cli: $(cargo tauri -V)"
             echo "cloudflared: $CLOUDFLARED_VERSION"
             echo "runner-image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           } > dist/BUILDINFO

@@ -1,4 +1,4 @@
-# cargo-fuzz targets for src/parse.rs (included by path, so this needs no Tauri).
+# cargo-fuzz targets for core/src/parse.rs (included by path, so this builds none of the app).
 # Run: cargo +nightly fuzz run ffprobe_json   (needs `cargo install cargo-fuzz`)
 [package]
 name = "hyperbeam-share-fuzz"

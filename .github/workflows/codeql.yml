@@ -30,7 +30,7 @@ jobs:
           - language: actions
             os: ubuntu-latest
             build-mode: none
-          - language: javascript-typescript  # the app window's script
+          - language: javascript-typescript  # the player page's script
             os: ubuntu-latest
             build-mode: none
           - language: rust
@@ -64,7 +64,7 @@ jobs:
           # jassub's prebuilt Emscripten worker is third-party build output, embedded as-is
           config: |
             paths-ignore:
-              - src-tauri/assets/jassub/**
+              - core/assets/jassub/**
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
